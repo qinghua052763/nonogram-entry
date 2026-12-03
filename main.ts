@@ -566,18 +566,16 @@ function solveOne(puzzle) {
   const W = puzzle.width;
   const H = puzzle.height;
   const cells = W * H;
-  // Large puzzles: belief propagation + agreement decimation.
+  // Large puzzles: belief propagation + agreement decimation (fast budget).
   if (cells >= 2500) {
-    const res = bpDecimate(puzzle, 8, 5, 130);
+    const res = bpDecimate(puzzle, 60, 2, 8);
     if (res.solved && verify(puzzle, res.grid)) return res.grid;
-    // Fallback: line-solved partial grid (valid format, may score 0).
     const grid = new Int8Array(cells);
     lineSolve(puzzle, grid);
     return grid;
   }
-  // Work budget by size: small puzzles cheap, large get more.
-  // Total across 10 practice puzzles ~1M work, within 60s.
-  const budget = 25000 + cells * 45;
+  // Work budget by size (tightened for 60s wall on slow sandbox).
+  const budget = 8000 + cells * 10;
   const grid = new Int8Array(cells);
   // 1) line solving
   let r = lineSolve(puzzle, grid, budget);
@@ -586,10 +584,9 @@ function solveOne(puzzle) {
   let workUsed = r.work;
   let unk = 0;
   for (const c of grid) if (c === UNKNOWN) unk++;
-  // 2) probing helps a lot on small/medium (reduces to <30 unknowns), wastes time on large.
-  // Only probe when unknowns are moderate (< 2000) or puzzle is small.
-  if (unk < 2000 && workUsed < budget) {
-    const probeBudget = Math.min(budget - workUsed, 120000);
+  // 2) probing only for small puzzles with few unknowns (cheap win).
+  if (cells < 1000 && unk < 800 && workUsed < budget) {
+    const probeBudget = Math.min(budget - workUsed, 20000);
     const pr = probe(puzzle, grid, probeBudget);
     workUsed += pr.work;
     if (pr.status === 'solved') return grid;
@@ -597,15 +594,11 @@ function solveOne(puzzle) {
     unk = 0;
     for (const c of grid) if (c === UNKNOWN) unk++;
   }
-  // 3) DFS backtracking with remaining budget
+  // 3) DFS backtracking with remaining budget (no probing in search for speed).
   if (workUsed < budget) {
     const searchBudget = budget - workUsed;
-    // Use probing in search only for small puzzles where it is cheap and powerful.
-    const useProbing = cells < 1000;
-    const res = search(puzzle, { limit: 1, budget: searchBudget, probing: useProbing, start: grid });
+    const res = search(puzzle, { limit: 1, budget: searchBudget, probing: false, start: grid });
     if (res.solutions.length > 0 && verify(puzzle, res.solutions[0])) return res.solutions[0];
-    // If search did not solve, return best partial grid (line-solved/probed).
-    // Re-run lineSolve to ensure partial grid is propagated (search mutated copies, not grid).
     lineSolve(puzzle, grid, budget);
   }
   return grid;
